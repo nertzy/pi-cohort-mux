@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
+import { readlink, symlink } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   createEnvironmentPipe,
@@ -10,6 +13,7 @@ import {
 } from "pi-cohort-mux";
 
 const exec = promisify(execFile);
+const launcher = fileURLToPath(new URL("./launch.sh", import.meta.url));
 const idPattern = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const blockId = new RegExp(`^block:${idPattern}$`);
 const sessionId = new RegExp(`^session:${idPattern}$`);
@@ -135,6 +139,11 @@ export function createRexExecutionBackend({
       });
     const failed = () =>
       fact({ type: "backend_disconnected", reason: "Rex observation failed" });
+    let disconnected = false;
+    function disconnect() {
+      disconnected = true;
+      queue.push(failed());
+    }
     const watching = (async () => {
       // A scoped wait returns the stored exit even for an instant child.
       // CLI errors share exit codes with the child: only the JSON payload
@@ -158,7 +167,7 @@ export function createRexExecutionBackend({
           return;
         }
         if (!snapshot.exit) {
-          queue.push(failed());
+          disconnect();
           return;
         }
         exit = snapshot.exit;
@@ -180,7 +189,7 @@ export function createRexExecutionBackend({
         await delay(2000, undefined, { signal });
       }
     })().catch(() => {
-      if (!signal.aborted) queue.push(failed());
+      if (!signal.aborted) disconnect();
     });
 
     return createLease({
@@ -202,6 +211,7 @@ export function createRexExecutionBackend({
                     reason: "Rex block present",
                   }),
           );
+          if (disconnected && snapshot.present) facts.push(failed());
         } catch {
           facts.push(failed());
         }
@@ -272,8 +282,11 @@ export function createRexExecutionBackend({
             request.cwd,
             "--",
             "/bin/sh",
-            environmentBootstrapPath,
+            launcher,
             pipe.pipePath,
+            who.session_id,
+            parent,
+            environmentBootstrapPath,
             request.command,
             ...request.args,
           );
@@ -313,6 +326,31 @@ export function createRexExecutionBackend({
           } finally {
             signal.removeEventListener("abort", onAbort);
           }
+        } catch (error) {
+          if (!handle) {
+            // Race the launcher for one atomic entry in this private directory.
+            // If cancellation wins, even a launcher starting after directory
+            // removal must close itself before consuming the FIFO.
+            const owner = join(pipe.directory, "owner");
+            try {
+              await symlink("cancelled", owner);
+            } catch (claimError) {
+              if (claimError.code !== "EEXIST") throw claimError;
+              const id = await readlink(owner);
+              if (blockId.test(id) && id !== parent) {
+                try {
+                  await run(["block", "close", "-s", who.session_id, id]);
+                } catch (closeError) {
+                  if (!absent(closeError))
+                    throw new AggregateError(
+                      [error, closeError],
+                      `Rex rollback failed for ${id}`,
+                    );
+                }
+              }
+            }
+          }
+          throw error;
         } finally {
           await pipe.cleanup();
         }

@@ -24,6 +24,7 @@ const expected = {
   "pi-cohort-mux-rex": {
     ...common,
     "src/rex-backend.js": 0o644,
+    "src/launch.sh": 0o644,
     "src/index.js": 0o644,
   },
   "pi-cohort-mux-herdr": {
