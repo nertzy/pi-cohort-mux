@@ -20,7 +20,7 @@ const core = JSON.parse(
   ),
 );
 const adapters = await Promise.all(
-  ["cmux", "herdr"].map(async (backend) => ({
+  ["cmux", "herdr", "rex"].map(async (backend) => ({
     backend,
     directory: `./packages/pi-cohort-mux-${backend}`,
     manifest: JSON.parse(
@@ -67,6 +67,8 @@ test("root is a private workspace, the packages publish, and only the adapters a
 test("each adapter default-exports its backend factory from ./execution-backend", async () => {
   const cmux = await import("pi-cohort-mux-cmux/execution-backend");
   assertConventionalFactory(cmux, cmux.createCmuxExecutionBackend, "cmux");
+  const rex = await import("pi-cohort-mux-rex/execution-backend");
+  assertConventionalFactory(rex, rex.createRexExecutionBackend, "rex");
   const herdr = await import("pi-cohort-mux-herdr/execution-backend");
   assertConventionalFactory(herdr, herdr.createHerdrExecutionBackend, "herdr");
 });
