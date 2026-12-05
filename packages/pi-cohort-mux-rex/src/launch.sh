@@ -13,7 +13,7 @@ case "${REX_BLOCK:-}" in
   block:$group$group-$group-$group-$group-$group$group$group) ;;
   *) exit 70 ;;
 esac
-if ! ln -s "$REX_BLOCK" "${fifo%/*}/owner"; then
+if ! ln -s "$REX_BLOCK" "${fifo%/*}/claim/owner"; then
   exec rex --autostart=false block close -s "$session" "$REX_BLOCK"
 fi
 exec /bin/sh "$bootstrap" "$fifo" "$@"

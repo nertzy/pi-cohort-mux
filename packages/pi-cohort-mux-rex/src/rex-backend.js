@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readlink, symlink } from "node:fs/promises";
+import { mkdir, readlink, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -264,31 +264,42 @@ export function createRexExecutionBackend({
       // Observe rejection even if creation fails before the handoff.
       pipe.writer.completion.catch(() => {});
       let handle;
+      const claim = join(pipe.directory, "claim");
+      let claimCreated = false;
       try {
         try {
+          await mkdir(claim, { mode: 0o700 });
+          claimCreated = true;
           request.signal?.throwIfAborted();
-          const made = await json(
-            "run",
-            "-s",
-            who.session_id,
-            ...(placement === "split" ? ["-b", parent, "--split=right"] : []),
-            "--focus=false",
-            "--shell=none",
-            "--keep-open",
-            "--json",
-            "--label",
-            String(request.awareness?.title || "pi").slice(0, 64),
-            "-c",
-            request.cwd,
-            "--",
-            "/bin/sh",
-            launcher,
-            pipe.pipePath,
-            who.session_id,
-            parent,
-            environmentBootstrapPath,
-            request.command,
-            ...request.args,
+          const made = JSON.parse(
+            await run(
+              [
+                "run",
+                "-s",
+                who.session_id,
+                ...(placement === "split"
+                  ? ["-b", parent, "--split=right"]
+                  : []),
+                "--focus=false",
+                "--shell=none",
+                "--keep-open",
+                "--json",
+                "--label",
+                String(request.awareness?.title || "pi").slice(0, 64),
+                "-c",
+                request.cwd,
+                "--",
+                "/bin/sh",
+                launcher,
+                pipe.pipePath,
+                who.session_id,
+                parent,
+                environmentBootstrapPath,
+                request.command,
+                ...request.args,
+              ],
+              { signal: request.signal },
+            ),
           );
           const id = made.block_ids?.[0];
           if (
@@ -327,26 +338,26 @@ export function createRexExecutionBackend({
             signal.removeEventListener("abort", onAbort);
           }
         } catch (error) {
-          if (!handle) {
-            // Race the launcher for one atomic entry in this private directory.
-            // If cancellation wins, even a launcher starting after directory
-            // removal must close itself before consuming the FIFO.
-            const owner = join(pipe.directory, "owner");
+          if (!handle && claimCreated) {
+            // Detach the whole claim before looking for its owner. A late
+            // launcher can no longer publish there, even during pipe cleanup.
+            const detached = join(pipe.directory, "cancelled");
+            await rename(claim, detached);
+            let id;
             try {
-              await symlink("cancelled", owner);
+              id = await readlink(join(detached, "owner"));
             } catch (claimError) {
-              if (claimError.code !== "EEXIST") throw claimError;
-              const id = await readlink(owner);
-              if (blockId.test(id) && id !== parent) {
-                try {
-                  await run(["block", "close", "-s", who.session_id, id]);
-                } catch (closeError) {
-                  if (!absent(closeError))
-                    throw new AggregateError(
-                      [error, closeError],
-                      `Rex rollback failed for ${id}`,
-                    );
-                }
+              if (claimError.code !== "ENOENT") throw claimError;
+            }
+            if (blockId.test(id) && id !== parent) {
+              try {
+                await run(["block", "close", "-s", who.session_id, id]);
+              } catch (closeError) {
+                if (!absent(closeError))
+                  throw new AggregateError(
+                    [error, closeError],
+                    `Rex rollback failed for ${id}`,
+                  );
               }
             }
           }

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import createBackend from "pi-cohort-mux-rex/execution-backend";
@@ -42,6 +42,49 @@ test("a snapshot does not hide a disconnected Rex watcher", async () => {
   }
 });
 
+test("aborting a pending creation cancels the transport and removes the FIFO", async () => {
+  const controller = new AbortController();
+  let fifo;
+  const backend = createBackend({
+    env: { REX_BLOCK: parent },
+    run: async (args, options) => {
+      if (args[0] === "whoami")
+        return JSON.stringify({
+          block_id: parent,
+          session_id: session,
+          endpoint: "unix:/test",
+        });
+      if (args[1] === "inspect")
+        return JSON.stringify({
+          block: { block_id: parent },
+          session_id: session,
+        });
+      assert.equal(args[0], "run");
+      fifo = args[args.indexOf("--") + 3];
+      assert.equal(options?.signal, controller.signal);
+      const pending = new Promise((_, reject) =>
+        options.signal.addEventListener(
+          "abort",
+          () => reject(options.signal.reason),
+          { once: true },
+        ),
+      );
+      controller.abort(new Error("cancel during creation"));
+      return pending;
+    },
+  });
+  await assert.rejects(
+    backend.launch({
+      cwd: tmpdir(),
+      command: "/bin/sh",
+      args: [],
+      signal: controller.signal,
+    }),
+    /cancel during creation/,
+  );
+  await assert.rejects(lstat(fifo), { code: "ENOENT" });
+});
+
 for (const late of [false, true])
   test(`lost Rex creation reply closes only its child (${late ? "after" : "before"} rollback)`, async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "rex-recovery-"));
@@ -53,6 +96,7 @@ for (const late of [false, true])
       { mode: 0o700 },
     );
     let launch;
+    let claimDirectory;
     const closed = [];
     const backend = createBackend({
       env: { REX_BLOCK: parent },
@@ -71,6 +115,7 @@ for (const late of [false, true])
           });
         if (cmd === "run") {
           const [file, ...argv] = args.slice(args.indexOf("--") + 1);
+          claimDirectory = join(dirname(argv[1]), "claim");
           launch = () =>
             exec(file, argv, {
               env: {
@@ -80,10 +125,16 @@ for (const late of [false, true])
               },
               timeout: 2000,
             });
-          if (!late) await launch();
+          if (!late) {
+            await launch();
+            assert.ok((await lstat(claimDirectory)).isDirectory());
+          }
           return "invalid json";
         }
         if (verb === "close") {
+          // Before rollback closes an early child, a delayed launcher must
+          // already be unable to publish its ID at the original location.
+          await assert.rejects(lstat(claimDirectory), { code: "ENOENT" });
           closed.push(args);
           return "";
         }
