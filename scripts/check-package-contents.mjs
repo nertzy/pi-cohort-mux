@@ -21,6 +21,12 @@ const expected = {
     "src/index.js": 0o644,
     "src/surface-launch.sh": 0o755,
   },
+  "pi-cohort-mux-rex": {
+    ...common,
+    "src/rex-backend.js": 0o644,
+    "src/launch.sh": 0o644,
+    "src/index.js": 0o644,
+  },
   "pi-cohort-mux-herdr": {
     ...common,
     "src/herdr-backend.js": 0o644,

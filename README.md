@@ -114,6 +114,13 @@ case stays manual: if herdr drops the connection during a `split` create, it
 never names the new pane, and no launcher runs in it yet. The adapter does not
 close panes by guess, so an idle shell pane can be left beside the caller.
 
+### Rex (unreleased)
+
+The [Rex adapter](packages/pi-cohort-mux-rex) opens each child in a new
+background window. Set `PI_COHORT_MUX_REX_PLACEMENT=split` to split right of
+the caller instead. A failed process leaves its block available for inspection;
+closing the lease's surface explicitly still removes it.
+
 For workspace development:
 
 ```sh
