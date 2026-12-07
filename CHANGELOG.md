@@ -1,10 +1,18 @@
 # Changelog
 
-Notable changes to `pi-cohort-mux`, `pi-cohort-mux-cmux`, and
-`pi-cohort-mux-herdr` are documented here. The three packages share one
-version and release together.
+The shared `pi-cohort-mux` package and its cmux, herdr, and Rex adapters
+share one version.
 
 ## [Unreleased]
+
+## [0.3.0] - 2026-12-07
+
+### Added
+
+- `pi-cohort-mux-rex`: run Cohort subagents in background Rex tabs without
+  taking focus. Set `PI_COHORT_MUX_REX_PLACEMENT=split` to use a right-hand
+  pane instead. Successful children close automatically while observed;
+  failed children stay open for inspection.
 
 ## [0.2.0] - 2026-11-13
 
