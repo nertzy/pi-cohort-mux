@@ -10,8 +10,8 @@
 
 This workspace contains a reusable mux mechanics package (`pi-cohort-mux`) and
 thin adapters for [cmux](https://github.com/manaflow-ai/cmux)
-(`pi-cohort-mux-cmux`) and [herdr](https://github.com/herdrdev/herdr)
-(`pi-cohort-mux-herdr`), without duplicating Cohort orchestration. Pane command
+(`pi-cohort-mux-cmux`), [herdr](https://github.com/herdrdev/herdr)
+(`pi-cohort-mux-herdr`), and [Rex](packages/pi-cohort-mux-rex), without duplicating Cohort orchestration. Pane command
 text and persistent environment files must never contain secrets.
 
 ## Installation
@@ -22,6 +22,7 @@ Install `pi-cohort`, then the adapter for each multiplexer you use:
 pi install npm:pi-cohort
 pi install npm:pi-cohort-mux-cmux
 pi install npm:pi-cohort-mux-herdr
+pi install npm:pi-cohort-mux-rex
 ```
 
 Run `/reload` in existing sessions, or start new ones. The adapters need
@@ -33,7 +34,7 @@ entrypoint only; each adapter declares `pi-cohort-mux` as its dependency.
 Upstream `pi-cohort` remains the separately activated host and owns backend selection,
 orchestration, control, reporting, and detached reload.
 
-In Pi's transcript, an adapter adds an accent badge, `[cmux]` or `[herdr]`, to a
+In Pi's transcript, an adapter adds an accent badge, `[cmux]`, `[herdr]`, or `[rex]`, to a
 `subagent` call that ran on its backend. The call's frame keeps Pi's usual
 pending, success, and error colors.
 
@@ -48,7 +49,7 @@ registration details of their own.
 
 With `pi-cohort`'s default `auto` backend selection, the first registered
 adapter that detects its mux wins. Set `pi-cohort`'s `executionBackend` to
-`cmux` or `herdr` to choose one, for example when herdr runs inside a cmux
+`cmux`, `herdr`, or `rex` to choose one, for example when herdr runs inside a cmux
 terminal and both detect. Since `pi-cohort` 7.6 the setting lives under
 `subagents` in Pi's `settings.json`.
 
@@ -56,8 +57,8 @@ terminal and both detect. Since `pi-cohort` 7.6 the setting lives under
 
 Each adapter places children as background tabs by default, so a launch never
 changes your layout, and offers a split for children you want beside you.
-Choose per adapter with `PI_COHORT_MUX_CMUX_PLACEMENT` and
-`PI_COHORT_MUX_HERDR_PLACEMENT`.
+Choose per adapter with `PI_COHORT_MUX_CMUX_PLACEMENT`,
+`PI_COHORT_MUX_HERDR_PLACEMENT`, or `PI_COHORT_MUX_REX_PLACEMENT`.
 
 The default is only a starting point. Pick the placement that fits the
 subagents and tools you run most:
@@ -114,7 +115,7 @@ case stays manual: if herdr drops the connection during a `split` create, it
 never names the new pane, and no launcher runs in it yet. The adapter does not
 close panes by guess, so an idle shell pane can be left beside the caller.
 
-### Rex (unreleased)
+### Rex
 
 The [Rex adapter](packages/pi-cohort-mux-rex) opens each child in a new
 background window. Set `PI_COHORT_MUX_REX_PLACEMENT=split` to split right of

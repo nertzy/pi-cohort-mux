@@ -1,6 +1,6 @@
 # Releasing
 
-`pi-cohort-mux`, `pi-cohort-mux-cmux`, and `pi-cohort-mux-herdr` release in
+`pi-cohort-mux` and its cmux, herdr, and Rex adapters release in
 lockstep: one version, one curated `CHANGELOG.md` section, and one immutable
 `v<version>` tag. The adapters depend on the exact `pi-cohort-mux` version
 they ship with.
@@ -57,7 +57,26 @@ Do not move or reuse a pushed release tag. If a release fails after its tag is
 pushed, including when only some packages staged, reject any stages that
 succeeded, fix the problem, and release a new version.
 
-## Initial release
+## Rex bootstrap for 0.3.0
+
+The tag workflow intentionally stages only core, cmux, and herdr for this
+release. The GitHub Release records the tag; it does not prove that the Rex
+package is installable.
+
+1. Approve core first and verify `pi-cohort-mux@0.3.0` on npm. Approve the
+   cmux and herdr stages as usual.
+2. From the same tagged revision, verify the Rex tarball and publish only
+   `pi-cohort-mux-rex@0.3.0` using the manual first-publication procedure
+   below. Verify its registry digest and install it in a clean directory.
+3. Revoke the bootstrap credential. Before the next release, configure a
+   stage-only trusted publisher for Rex and add it to the workflow staging
+   list after core. Do not stage Rex again for this tag.
+
+If the first publication fails, leave the existing tag and published
+versions alone. Diagnose the Rex failure before retrying; do not rerun
+successful publications.
+
+## Initial release of core, cmux, and herdr
 
 The first publication registers the package names before npm trusted
 publishing can be configured, because trusted publishing must reference an
