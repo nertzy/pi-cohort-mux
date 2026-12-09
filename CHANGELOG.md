@@ -5,6 +5,15 @@ share one version.
 
 ## [Unreleased]
 
+### Fixed
+
+- `pi-cohort-mux-rex`: releasing a lease before a child exits now keeps a
+  bounded background wait for the child's exit and closes the block on exit
+  status 0, instead of leaving a dead pane open when Cohort releases a
+  shutting-down child host after a failed attempt. Non-zero exits and signal
+  terminations still leave the block and its output open, and release never
+  blocks the caller.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

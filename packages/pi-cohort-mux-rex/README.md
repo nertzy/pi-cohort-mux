@@ -16,11 +16,13 @@ Each child opens in a background Rex window. Set
 Neither placement selects the new child. Rex starts the command directly;
 the child receives its environment through the shared owner-only FIFO.
 
-The adapter reports process exit separately from block removal. While an
-observer is attached, a successful process exit closes its block; a failure
-leaves the block and its terminal output available. Releasing a lease stops
-observation without closing anything. Cohort can reattach or explicitly
-close the block later using the persisted handle.
+The adapter reports process exit separately from block removal. A child that
+exits with status 0 closes its block; a non-zero exit or signal leaves the
+block and its terminal output available. Releasing a lease stops emitting
+events without blocking the caller, and keeps a bounded background wait for a
+still-running child so an exit 0 still closes its block while a crash or a
+child that keeps running stays open. Cohort can reattach or explicitly close
+the block later using the persisted handle.
 
 For a live check, run this from the workspace with a local Rex server:
 
