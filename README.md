@@ -119,8 +119,10 @@ close panes by guess, so an idle shell pane can be left beside the caller.
 
 The [Rex adapter](packages/pi-cohort-mux-rex) opens each child in a new
 background window. Set `PI_COHORT_MUX_REX_PLACEMENT=split` to split right of
-the caller instead. A failed process leaves its block available for inspection;
-closing the lease's surface explicitly still removes it.
+the caller instead. A child that exits with status 0 closes its block,
+including when the child finishes shortly after its lease is released; a
+crashed process leaves its block available for inspection, and closing the
+lease's surface explicitly still removes it.
 
 For workspace development:
 
