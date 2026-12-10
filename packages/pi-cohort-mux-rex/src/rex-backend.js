@@ -425,6 +425,7 @@ export function createRexExecutionBackend({
     async reattach(handle) {
       if (!valid(handle) || handle.surface.id === parent)
         return { status: "unknown", reason: "invalid Rex handle" };
+      pendingRelease.get(handle.surface.id)?.();
       try {
         const snapshot = await state(handle);
         if (!snapshot.present) return { status: "gone" };
