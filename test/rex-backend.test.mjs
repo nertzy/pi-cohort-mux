@@ -11,7 +11,7 @@ const exec = promisify(execFile);
 const rex = async (...args) =>
   (await exec("rex", ["--autostart=false", ...args], { timeout: 8000 })).stdout;
 
-function fakeRexTransport(options = {}) {
+function fakeRexTransport({ onProcessCall, ...options } = {}) {
   const parent = `block:${randomUUID()}`;
   const session = `session:${randomUUID()}`;
   const blocks = new Map();
@@ -83,7 +83,9 @@ function fakeRexTransport(options = {}) {
     }
     if (cmd === "block" && verb === "call") {
       processCalls += 1;
-      return JSON.stringify({ last_exit: block.lastExit });
+      const snapshot = JSON.stringify({ last_exit: block.lastExit });
+      if (onProcessCall) await onProcessCall();
+      return snapshot;
     }
     if (cmd === "block" && verb === "close") {
       blocks.delete(id);
@@ -231,6 +233,52 @@ test("Rex cancels a pending post-release wait on explicit close or reattach", as
 
   assert.deepEqual(reattachFake.closed, [id]);
   assert.equal(reattachFake.blocks.has(id), false);
+});
+
+test("Rex cancels a pending post-release wait before reattach queries state", async () => {
+  let stateStarted;
+  let releaseState;
+  const statePending = new Promise((resolve) => {
+    stateStarted = resolve;
+  });
+  const stateGate = new Promise((resolve) => {
+    releaseState = resolve;
+  });
+  const fake = fakeRexTransport({
+    releaseWaitMs: 10000,
+    onProcessCall: () => {
+      stateStarted();
+      return stateGate;
+    },
+  });
+
+  const first = await fake.launch(fake.backend);
+  const id = first.handle.surface.id;
+  await first.release();
+  assert.equal(fake.waits[0].signal.aborted, false);
+
+  const reattachPromise = fake.backend.reattach(first.handle);
+  await statePending;
+  assert.equal(fake.waits[0].signal.aborted, true);
+
+  // Simulate the child exiting 0 while reattach's state query is still in flight.
+  fake.waits[0].finish({ exit_code: 0 });
+  await delay(10);
+  assert.deepEqual(fake.closed, []);
+  assert.equal(fake.blocks.has(id), true);
+
+  releaseState();
+  const reattached = await reattachPromise;
+  assert.equal(reattached.status, "present");
+
+  const events = reattached.lease.events[Symbol.asyncIterator]();
+  assert.equal((await events.next()).value.type, "unknown");
+  const exitEvent = (await events.next()).value;
+  assert.equal(exitEvent.type, "exited");
+  assert.equal(exitEvent.status, 0);
+  assert.equal((await events.next()).value.type, "surface_closed");
+  assert.deepEqual(fake.closed, [id]);
+  await reattached.lease.release();
 });
 
 test("Rex aborts immediately on release after a non-zero exit or while another observer remains", async () => {
