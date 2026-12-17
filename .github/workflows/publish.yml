@@ -55,7 +55,7 @@ jobs:
       # Add Rex here for the next release, after npm trusted publishing is set up.
       - name: Stage registered packages
         run: |
-          for package in pi-cohort-mux pi-cohort-mux-cmux pi-cohort-mux-herdr; do
+          for package in pi-cohort-mux pi-cohort-mux-cmux pi-cohort-mux-herdr pi-cohort-mux-herdr-core; do
             (cd "packages/$package" && npm stage publish --access public --provenance)
           done
 
