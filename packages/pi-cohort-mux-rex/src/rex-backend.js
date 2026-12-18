@@ -36,6 +36,7 @@ function valid(handle) {
 export function createRexExecutionBackend({
   env = process.env,
   placement = env.PI_COHORT_MUX_REX_PLACEMENT || "tab",
+  releaseWaitMs = 10000,
   run = async (args, options = {}) =>
     (
       await exec("rex", ["--autostart=false", ...args], {
@@ -78,9 +79,11 @@ export function createRexExecutionBackend({
   }
 
   const subscribers = new Map();
+  const pendingRelease = new Map();
   async function close(handle) {
     if (!valid(handle) || handle.surface.id === parent) return;
-    const observers = subscribers.get(handle.surface.id);
+    const id = handle.surface.id;
+    const observers = subscribers.get(id);
     for (const observer of observers ?? []) observer.requested = true;
     try {
       await run(["block", "close", ...target(handle)]);
@@ -90,6 +93,7 @@ export function createRexExecutionBackend({
         throw error;
       }
     }
+    pendingRelease.get(id)?.();
   }
 
   async function state(handle, signal) {
@@ -116,6 +120,8 @@ export function createRexExecutionBackend({
   }
 
   function observe(handle, request, initial = []) {
+    const id = handle.surface.id;
+    pendingRelease.get(id)?.();
     const queue = createEventQueue(initial);
     const stop = new AbortController();
     const { signal } = stop;
@@ -126,9 +132,23 @@ export function createRexExecutionBackend({
       ...body,
     });
     const observer = { requested: false };
-    const observers = subscribers.get(handle.surface.id) ?? new Set();
-    subscribers.set(handle.surface.id, observers);
+    const observers = subscribers.get(id) ?? new Set();
+    subscribers.set(id, observers);
     observers.add(observer);
+    let released = false;
+    let pollingRemoval = false;
+    let finished = false;
+    let releaseTimer;
+    let cancelRelease;
+    const clearReleaseTimer = () => {
+      if (releaseTimer !== undefined) {
+        clearTimeout(releaseTimer);
+        releaseTimer = undefined;
+      }
+    };
+    const push = (event) => {
+      if (!released) queue.push(event);
+    };
     const closed = () =>
       fact({ type: "surface_closed", requested: observer.requested });
     const exited = (exit) =>
@@ -142,7 +162,7 @@ export function createRexExecutionBackend({
     let disconnected = false;
     function disconnect() {
       disconnected = true;
-      queue.push(failed());
+      push(failed());
     }
     const watching = (async () => {
       // A scoped wait returns the stored exit even for an instant child.
@@ -163,7 +183,7 @@ export function createRexExecutionBackend({
       if (!Number.isInteger(exit?.exit_code)) {
         const snapshot = await state(handle, signal);
         if (!snapshot.present) {
-          queue.push(closed());
+          push(closed());
           return;
         }
         if (!snapshot.exit) {
@@ -173,24 +193,35 @@ export function createRexExecutionBackend({
         exit = snapshot.exit;
       }
       if (signal.aborted) return;
-      queue.push(exited(exit));
+      clearReleaseTimer();
+      push(exited(exit));
       if (exit.exit_code === 0) {
         await close(handle);
-        queue.push(closed());
+        push(closed());
         return;
       }
+      if (released) return;
       // wait returns immediately on an exited terminal. Only after failure
       // check for removal without repeatedly emitting the same exit.
+      pollingRemoval = true;
       while (!signal.aborted) {
         if (!(await state(handle, signal)).present) {
-          queue.push(closed());
+          push(closed());
           return;
         }
         await delay(2000, undefined, { signal });
       }
-    })().catch(() => {
-      if (!signal.aborted) disconnect();
-    });
+    })()
+      .catch(() => {
+        if (!signal.aborted) disconnect();
+      })
+      .finally(() => {
+        finished = true;
+        clearReleaseTimer();
+        if (cancelRelease && pendingRelease.get(id) === cancelRelease) {
+          pendingRelease.delete(id);
+        }
+      });
 
     return createLease({
       handle,
@@ -218,10 +249,29 @@ export function createRexExecutionBackend({
         return facts;
       },
       async releaseTransport() {
-        stop.abort();
-        await watching;
+        released = true;
         observers.delete(observer);
-        if (!observers.size) subscribers.delete(handle.surface.id);
+        if (!observers.size) subscribers.delete(id);
+        if (
+          finished ||
+          pollingRemoval ||
+          subscribers.has(id) ||
+          !(releaseWaitMs > 0)
+        ) {
+          stop.abort();
+          await watching;
+          return;
+        }
+        cancelRelease = () => {
+          clearReleaseTimer();
+          if (pendingRelease.get(id) === cancelRelease)
+            pendingRelease.delete(id);
+          stop.abort();
+        };
+        pendingRelease.get(id)?.();
+        pendingRelease.set(id, cancelRelease);
+        releaseTimer = setTimeout(cancelRelease, releaseWaitMs);
+        releaseTimer.unref?.();
       },
     });
   }
@@ -375,6 +425,7 @@ export function createRexExecutionBackend({
     async reattach(handle) {
       if (!valid(handle) || handle.surface.id === parent)
         return { status: "unknown", reason: "invalid Rex handle" };
+      pendingRelease.get(handle.surface.id)?.();
       try {
         const snapshot = await state(handle);
         if (!snapshot.present) return { status: "gone" };
