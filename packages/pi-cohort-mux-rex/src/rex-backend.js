@@ -83,6 +83,7 @@ export function createRexExecutionBackend({
   async function close(handle) {
     if (!valid(handle) || handle.surface.id === parent) return;
     const id = handle.surface.id;
+    pendingRelease.get(id)?.();
     const observers = subscribers.get(id);
     for (const observer of observers ?? []) observer.requested = true;
     try {
@@ -93,7 +94,6 @@ export function createRexExecutionBackend({
         throw error;
       }
     }
-    pendingRelease.get(id)?.();
   }
 
   async function state(handle, signal) {
