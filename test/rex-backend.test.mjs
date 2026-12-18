@@ -342,6 +342,42 @@ test("Rex cancels a pending post-release wait before explicit block close", asyn
   await delay(10);
   assert.equal(failing.closeCalls, 1);
   assert.deepEqual(failing.closed, []);
+
+  // Releasing a lease while explicit block close is already in flight must not
+  // leave a post-release watcher behind to issue a duplicate block close.
+  let duringCloseStarted;
+  let releaseDuringClose;
+  const duringClosePending = new Promise((resolve) => {
+    duringCloseStarted = resolve;
+  });
+  const duringCloseGate = new Promise((resolve) => {
+    releaseDuringClose = resolve;
+  });
+  const releasedDuringClose = fakeRexTransport({
+    releaseWaitMs: 10000,
+    onBlockClose: () => {
+      duringCloseStarted();
+      return duringCloseGate;
+    },
+  });
+  const activeLease = await releasedDuringClose.launch(
+    releasedDuringClose.backend,
+  );
+  const activeId = activeLease.handle.surface.id;
+  const activeClose = releasedDuringClose.backend.close(
+    activeLease.handle,
+    "explicit_cleanup",
+  );
+  await duringClosePending;
+  await activeLease.release();
+  releaseDuringClose();
+  await activeClose;
+  assert.equal(releasedDuringClose.waits[0].signal.aborted, true);
+
+  releasedDuringClose.waits[0].finish({ exit_code: 0 });
+  await delay(10);
+  assert.equal(releasedDuringClose.closeCalls, 1);
+  assert.deepEqual(releasedDuringClose.closed, [activeId]);
 });
 
 test("Rex aborts immediately on release after a non-zero exit or while another observer remains", async () => {
