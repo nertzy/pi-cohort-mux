@@ -19,6 +19,9 @@ env:
   HERDR_CORE_VERSION: 0.1.22
   # From https://releases.herdr.dev/core/<version>/manifest.json, linux-x86_64.
   HERDR_CORE_SHA256: 3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
+  # From https://blob.superlogical.com/api/releases/rex/stable, linux-amd64 (1.0.1).
+  REX_COMMIT: fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0
+  REX_SHA256: 5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac
 
 jobs:
   lint:
@@ -126,6 +129,37 @@ jobs:
           node --test --test-concurrency=1 test/production-herdr-core-smoke.test.mjs | tee "$RUNNER_TEMP/herdr-core-tests.log"
           # A missing prerequisite skips rather than fails; treat it as a failure here.
           grep -q '^ℹ skipped 0$' "$RUNNER_TEMP/herdr-core-tests.log"
+
+  rex:
+    name: Linux · real rex
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.x
+          cache: npm
+      - run: npm ci
+      - name: Install rex
+        run: |
+          mkdir -p "$RUNNER_TEMP/rex"
+          curl -fsSLo "$RUNNER_TEMP/rex.tar.gz" "https://blob.superlogical.com/download/rex/stable/$REX_COMMIT/rex-linux-amd64.tar.gz"
+          echo "$REX_SHA256  $RUNNER_TEMP/rex.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/rex.tar.gz" -C "$RUNNER_TEMP/rex"
+          test -x "$RUNNER_TEMP/rex/rex"
+          echo "$RUNNER_TEMP/rex" >> "$GITHUB_PATH"
+      - run: rex version
+      - name: Test against real rex
+        shell: bash
+        env:
+          PI_COHORT_MUX_PRODUCTION_REX_SMOKE: "1"
+        run: |
+          # Each test starts its own rex server on a temporary Unix socket and state dir.
+          node --test --test-concurrency=1 test/production-rex-smoke.test.mjs | tee "$RUNNER_TEMP/rex-tests.log"
+          # A missing prerequisite skips rather than fails; treat it as a failure here.
+          grep -q '^ℹ skipped 0$' "$RUNNER_TEMP/rex-tests.log"
 
   cmux:
     name: macOS · real cmux
