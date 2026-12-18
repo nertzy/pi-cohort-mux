@@ -11,13 +11,14 @@ const exec = promisify(execFile);
 const rex = async (...args) =>
   (await exec("rex", ["--autostart=false", ...args], { timeout: 8000 })).stdout;
 
-function fakeRexTransport({ onProcessCall, ...options } = {}) {
+function fakeRexTransport({ onProcessCall, onBlockClose, ...options } = {}) {
   const parent = `block:${randomUUID()}`;
   const session = `session:${randomUUID()}`;
   const blocks = new Map();
   const closed = [];
   const waits = [];
   let processCalls = 0;
+  let closeCalls = 0;
 
   const run = async (args, { signal } = {}) => {
     const [cmd, verb] = args;
@@ -88,6 +89,8 @@ function fakeRexTransport({ onProcessCall, ...options } = {}) {
       return snapshot;
     }
     if (cmd === "block" && verb === "close") {
+      closeCalls += 1;
+      if (onBlockClose) await onBlockClose(id);
       blocks.delete(id);
       closed.push(id);
       return "";
@@ -102,6 +105,9 @@ function fakeRexTransport({ onProcessCall, ...options } = {}) {
     waits,
     get processCalls() {
       return processCalls;
+    },
+    get closeCalls() {
+      return closeCalls;
     },
     launch: (backend) =>
       backend.launch({
@@ -279,6 +285,63 @@ test("Rex cancels a pending post-release wait before reattach queries state", as
   assert.equal((await events.next()).value.type, "surface_closed");
   assert.deepEqual(fake.closed, [id]);
   await reattached.lease.release();
+});
+
+test("Rex cancels a pending post-release wait before explicit block close", async () => {
+  let closeStarted;
+  let releaseClose;
+  const closePending = new Promise((resolve) => {
+    closeStarted = resolve;
+  });
+  const closeGate = new Promise((resolve) => {
+    releaseClose = resolve;
+  });
+  const inFlight = fakeRexTransport({
+    releaseWaitMs: 10000,
+    onBlockClose: () => {
+      closeStarted();
+      return closeGate;
+    },
+  });
+
+  const lease = await inFlight.launch(inFlight.backend);
+  const id = lease.handle.surface.id;
+  await lease.release();
+  assert.equal(inFlight.waits[0].signal.aborted, false);
+
+  const closePromise = inFlight.backend.close(lease.handle, "explicit_cleanup");
+  await closePending;
+  assert.equal(inFlight.waits[0].signal.aborted, true);
+
+  inFlight.waits[0].finish({ exit_code: 0 });
+  await delay(10);
+  assert.equal(inFlight.closeCalls, 1);
+
+  releaseClose();
+  await closePromise;
+  assert.equal(inFlight.closeCalls, 1);
+  assert.deepEqual(inFlight.closed, [id]);
+
+  const failing = fakeRexTransport({
+    releaseWaitMs: 10000,
+    onBlockClose: () => {
+      throw new Error("close failed");
+    },
+  });
+  const failedLease = await failing.launch(failing.backend);
+  await failedLease.release();
+  assert.equal(failing.waits[0].signal.aborted, false);
+
+  await assert.rejects(
+    failing.backend.close(failedLease.handle, "explicit_cleanup"),
+    /close failed/,
+  );
+  assert.equal(failing.waits[0].signal.aborted, true);
+
+  failing.waits[0].finish({ exit_code: 0 });
+  await delay(10);
+  assert.equal(failing.closeCalls, 1);
+  assert.deepEqual(failing.closed, []);
 });
 
 test("Rex aborts immediately on release after a non-zero exit or while another observer remains", async () => {
