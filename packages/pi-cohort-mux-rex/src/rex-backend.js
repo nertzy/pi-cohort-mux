@@ -93,6 +93,8 @@ export function createRexExecutionBackend({
         for (const observer of observers ?? []) observer.requested = false;
         throw error;
       }
+    } finally {
+      pendingRelease.get(id)?.();
     }
   }
 
@@ -255,6 +257,7 @@ export function createRexExecutionBackend({
         if (
           finished ||
           pollingRemoval ||
+          observer.requested ||
           subscribers.has(id) ||
           !(releaseWaitMs > 0)
         ) {
