@@ -4,9 +4,7 @@ on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
-permissions:
-  contents: read
-  id-token: write
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -15,6 +13,10 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,14 +42,11 @@ jobs:
             }
           ' "$npm_version"
       - run: npm ci
-      - name: Install actionlint
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/actionlint"
-          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) \
-            1.7.12 "$RUNNER_TEMP/actionlint"
-          echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
-      - run: npm run check
+      - run: npm run lint:biome && npm run lint:markdown
+      - uses: jdx/arbitre@5af0583c9b2d2fa84da88c0fa459e941abdee12b # v3.2.0
+        with:
+          strict-exit: true
+      - run: npm test
       - run: npm run pack:check
       # `npm stage` is unaware of workspaces, so stage each package from its
       # own directory, the shared mechanics before the adapters that pin them.
@@ -62,6 +61,7 @@ jobs:
   release:
     needs: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
 

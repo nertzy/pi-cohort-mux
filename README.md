@@ -184,7 +184,7 @@ npm ci
 npm run check
 ```
 
-Lint needs Node.js 26 or newer and `actionlint`; see
+Lint needs Node.js 26 or newer and `arbitre`; see
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Related projects
