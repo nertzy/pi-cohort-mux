@@ -16,6 +16,8 @@ env:
   PI_VERSION: 1.5.2
   CMUX_VERSION: 0.65.2
   HERDR_VERSION: 0.9.5
+  # From GitHub release v0.9.5 asset digest, herdr-linux-x86_64.
+  HERDR_SHA256: 14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
   HERDR_CORE_VERSION: 0.1.22
   # From https://releases.herdr.dev/core/<version>/manifest.json, linux-x86_64.
   HERDR_CORE_SHA256: 3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
@@ -32,14 +34,10 @@ jobs:
           node-version: 26.x
           cache: npm
       - run: npm ci
-      - name: Install actionlint
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/actionlint"
-          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) \
-            1.7.12 "$RUNNER_TEMP/actionlint"
-          echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
-      - run: npm run lint
+      - run: npm run lint:biome && npm run lint:markdown
+      - uses: jdx/arbitre@5af0583c9b2d2fa84da88c0fa459e941abdee12b # v3.2.0
+        with:
+          strict-exit: true
       - run: npm run pack:check
 
   test:
@@ -64,6 +62,7 @@ jobs:
       # Pi-backed and real-tmux tests resolve `pi` and `tmux` from PATH and
       # skip without them, so install both. The cmux tests skip here; the
       # macOS job runs them against a real app.
+      # arbitre ignore=adhoc-packages
       - run: npm install --global "@earendil-works/pi-coding-agent@$PI_VERSION"
       - run: sudo apt-get install --yes --no-install-recommends tmux
       - run: npm test
@@ -84,6 +83,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/herdr"
           curl -fsSLo "$RUNNER_TEMP/herdr/herdr" "https://github.com/herdrdev/herdr/releases/download/v$HERDR_VERSION/herdr-linux-x86_64"
+          echo "$HERDR_SHA256  $RUNNER_TEMP/herdr/herdr" | sha256sum --check
           chmod +x "$RUNNER_TEMP/herdr/herdr"
           echo "$RUNNER_TEMP/herdr" >> "$GITHUB_PATH"
       - run: herdr --version
@@ -139,9 +139,12 @@ jobs:
           node-version: 26.x
           cache: npm
       - run: npm ci
+      # Real-cmux tests resolve `pi` from PATH at the pinned CI version.
+      # arbitre ignore=adhoc-packages
       - run: npm install --global "@earendil-works/pi-coding-agent@$PI_VERSION"
       - run: brew install tmux
       - name: Install cmux
+        shell: bash
         run: |
           curl -fsSLo "$RUNNER_TEMP/cmux.dmg" "https://github.com/manaflow-ai/cmux/releases/download/v$CMUX_VERSION/cmux-macos.dmg"
           volume=$(hdiutil attach -nobrowse -readonly "$RUNNER_TEMP/cmux.dmg" | awk -F '\t' '/\/Volumes\// { print $NF }')
@@ -159,6 +162,7 @@ jobs:
           open -a /Applications/cmux.app --env CMUX_SOCKET_MODE=allowAll \
             --stdout "$RUNNER_TEMP/cmux.log" --stderr "$RUNNER_TEMP/cmux.log"
       - name: Export the cmux session
+        shell: bash
         run: |
           for _ in $(seq 60); do cmux ping > /dev/null 2>&1 && break; sleep 1; done
           cmux ping
