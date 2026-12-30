@@ -24,6 +24,21 @@ still-running child so an exit 0 still closes its block while a crash or a
 child that keeps running stays open. Cohort can reattach or explicitly close
 the block later using the persisted handle.
 
+## Standalone Runner
+
+Outside `pi-cohort`, run any command visibly in a Rex tab or split through the
+same secret-free owner-only FIFO transport and exit/teardown lifecycle:
+
+```sh
+pi-cohort-mux-rex-run --label "worker" --cwd /path/to/repo --placement tab -- /path/to/cmd arg1
+```
+
+Options: `--label <text>`, `--cwd <dir>`, `--placement <tab|split>`,
+`--keep-open` (preserve the block even on exit 0), `--timeout <seconds>`
+(close the block and exit 124), `--pass-env <KEY>`, `--unset-env <KEY>`, and
+`--json`. Programmatic callers can import `runInRex`, `runCli`, and
+`parseRunnerArgs` from `pi-cohort-mux-rex/runner`.
+
 For a live check, run this from the workspace with a local Rex server:
 
 ```sh

@@ -12,7 +12,11 @@
   "type": "module",
   "exports": {
     ".": "./src/index.js",
-    "./execution-backend": "./src/rex-backend.js"
+    "./execution-backend": "./src/rex-backend.js",
+    "./runner": "./src/runner.js"
+  },
+  "bin": {
+    "pi-cohort-mux-rex-run": "./src/cli.js"
   },
   "files": [
     "src"

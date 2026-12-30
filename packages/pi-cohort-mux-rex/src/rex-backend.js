@@ -37,6 +37,7 @@ export function createRexExecutionBackend({
   env = process.env,
   placement = env.PI_COHORT_MUX_REX_PLACEMENT || "tab",
   releaseWaitMs = 10000,
+  keepOpen = false,
   run = async (args, options = {}) =>
     (
       await exec("rex", ["--autostart=false", ...args], {
@@ -197,7 +198,7 @@ export function createRexExecutionBackend({
       if (signal.aborted) return;
       clearReleaseTimer();
       push(exited(exit));
-      if (exit.exit_code === 0) {
+      if (exit.exit_code === 0 && !keepOpen) {
         await close(handle);
         push(closed());
         return;
