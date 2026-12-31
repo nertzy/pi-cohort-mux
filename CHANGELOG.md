@@ -7,6 +7,11 @@ adapters share one version.
 
 ### Fixed
 
+- `pi-cohort-mux`: `installMuxAdapter()` no longer statically imports
+  `pi-cohort/execution-backend` from `node_modules`. It now registers directly
+  on `pi-cohort`'s versioned global execution-backend hub, so adapters load
+  cleanly when `pi-cohort` is installed from a `git:` source or local path
+  outside `npm/node_modules`.
 - `pi-cohort-mux-cmux`: the adapter no longer claims a terminal that only
   inherited cmux's `CMUX_*` variables, such as one made by a terminal server
   that was started from a cmux surface. It now detects cmux only when the cmux
