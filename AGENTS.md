@@ -62,6 +62,9 @@ PI_COHORT_MUX_PRODUCTION_REX_SMOKE=1 node --test --test-concurrency=1 \
 ## Rules
 
 - Write the failing test first for a behavior change.
+- Every `packages/pi-cohort-mux-*` adapter must register in
+  `test/adapter-contract.test.mjs` with an explicit `retentionPolicy`
+  (`close-all` or `keep-crashed`) and pass `registerMuxAdapterContract`.
 - Import only public package entry points; never a dependency's `src/...` path.
 - The environment travels only through the owner-only FIFO. Never put an
   environment value in a command line, argv, or a file that outlives the launch.
