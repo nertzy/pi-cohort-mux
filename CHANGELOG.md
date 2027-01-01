@@ -5,6 +5,8 @@ adapters share one version.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
 ### Fixed
 
 - `pi-cohort-mux`: `installMuxAdapter()` no longer statically imports

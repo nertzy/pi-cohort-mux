@@ -57,23 +57,24 @@ Do not move or reuse a pushed release tag. If a release fails after its tag is
 pushed, including when only some packages staged, reject any stages that
 succeeded, fix the problem, and release a new version.
 
-## Rex bootstrap for 0.3.0
+## herdr-core bootstrap for 0.4.0
 
-The tag workflow intentionally stages only core, cmux, and herdr for this
-release. The GitHub Release records the tag; it does not prove that the Rex
-package is installable.
+The tag workflow intentionally stages only core, cmux, herdr, and Rex for this
+release. The GitHub Release records the tag; it does not prove that the
+herdr-core package is installable.
 
-1. Approve core first and verify `pi-cohort-mux@0.3.0` on npm. Approve the
-   cmux and herdr stages as usual.
-2. From the same tagged revision, verify the Rex tarball and publish only
-   `pi-cohort-mux-rex@0.3.0` using the manual first-publication procedure
-   below. Verify its registry digest and install it in a clean directory.
+1. Approve core first and verify `pi-cohort-mux@0.4.0` on npm. Approve the
+   cmux, herdr, and Rex stages as usual.
+2. From the same tagged revision, verify the herdr-core tarball and publish
+   only `pi-cohort-mux-herdr-core@0.4.0` using the manual first-publication
+   procedure below. Verify its registry digest and install it in a clean
+   directory.
 3. Revoke the bootstrap credential. Before the next release, configure a
-   stage-only trusted publisher for Rex and add it to the workflow staging
-   list after core. Do not stage Rex again for this tag.
+   stage-only trusted publisher for herdr-core and add it to the workflow
+   staging list after core. Do not stage herdr-core again for this tag.
 
 If the first publication fails, leave the existing tag and published
-versions alone. Diagnose the Rex failure before retrying; do not rerun
+versions alone. Diagnose the herdr-core failure before retrying; do not rerun
 successful publications.
 
 ## Initial release of core, cmux, and herdr
