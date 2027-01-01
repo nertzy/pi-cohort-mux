@@ -169,9 +169,13 @@ async function packedAdapterActivates(backend, adapterDirectory, adapter) {
 
     await exec("npm", ["init", "-y"], { cwd: directory });
     const registryUrl = `http://127.0.0.1:${registry.address().port}`;
-    await exec("npm", ["install", "--registry", registryUrl, adapterPack], {
-      cwd: directory,
-    });
+    await exec(
+      "npm",
+      ["install", "--omit=peer", "--registry", registryUrl, adapterPack],
+      {
+        cwd: directory,
+      },
+    );
     const consumerManifest = JSON.parse(
       await readFile(join(directory, "package.json")),
     );
