@@ -50,11 +50,12 @@ jobs:
       - run: npm run pack:check
       # `npm stage` is unaware of workspaces, so stage each package from its
       # own directory, the shared mechanics before the adapters that pin them.
-      # Rex 0.3.0 is a first publication from this same commit, after core is live.
-      # Add Rex here for the next release, after npm trusted publishing is set up.
+      # herdr-core 0.4.0 is a first publication from this same commit, after
+      # core is live. Add herdr-core here for the next release, after npm
+      # trusted publishing is set up.
       - name: Stage registered packages
         run: |
-          for package in pi-cohort-mux pi-cohort-mux-cmux pi-cohort-mux-herdr pi-cohort-mux-herdr-core; do
+          for package in pi-cohort-mux pi-cohort-mux-cmux pi-cohort-mux-herdr pi-cohort-mux-rex; do
             (cd "packages/$package" && npm stage publish --access public --provenance)
           done
 
