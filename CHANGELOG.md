@@ -17,6 +17,11 @@ adapters share one version.
   that was started from a cmux surface. It now detects cmux only when the cmux
   app is an ancestor of the pi process, and says why when it is not
   ([#23](https://github.com/nertzy/pi-cohort-mux/issues/23)).
+- `pi-cohort-mux-herdr-core`: terminals whose child exits with status `0` are
+  now removed automatically, including when the child finishes shortly after
+  its lease is released. Non-zero exits and signal terminations still leave
+  the terminal readable until closed, matching `pi-cohort-mux-rex`
+  ([#34](https://github.com/nertzy/pi-cohort-mux/issues/34)).
 - `pi-cohort-mux-rex`: releasing a lease before a child exits now keeps a
   bounded background wait for the child's exit and closes the block on exit
   status 0, instead of leaving a dead pane open when Cohort releases a

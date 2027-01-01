@@ -115,15 +115,15 @@ function backendFor(core, placement) {
   });
 }
 
-/** A child that records what it ran with, then exits 3 (or lingers). */
-function childRequest(core, sentinel, { linger = false } = {}) {
+/** A child that records what it ran with, then exits `exitCode` (or lingers). */
+function childRequest(core, sentinel, { linger = false, exitCode = 3 } = {}) {
   const script = `
     require("node:fs").writeFileSync(${JSON.stringify(sentinel)}, JSON.stringify({
       cwd: process.cwd(),
       probe: process.env.PROBE,
       terminal: process.env.HC_TERMINAL_ID,
     }));
-    setTimeout(() => process.exit(3), ${linger ? 600_000 : 300});
+    setTimeout(() => process.exit(${exitCode}), ${linger ? 600_000 : 300});
   `;
   return {
     command: process.execPath,
@@ -212,12 +212,30 @@ for (const placement of ["hidden", "tab"]) {
       [exited.type, exited.status, exited.signal],
       ["exited", 3, null],
     );
-    // A finished terminal stays until it is closed.
+    // A non-zero finished terminal stays until it is closed.
     assert.equal((await backend.reattach(lease.handle)).status, "present");
     await backend.close(lease.handle, "delivered");
     const closed = await nextEvent(lease);
     assert.deepEqual([closed.type, closed.requested], ["surface_closed", true]);
     assert.deepEqual(await backend.reattach(lease.handle), { status: "gone" });
+  });
+
+  test(`production herdr-core (${placement}): exit 0 removes the terminal automatically, even after release`, {
+    skip,
+  }, async (t) => {
+    const core = await startCore(t, { callerLabels: SPACE });
+    const backend = backendFor(core, placement);
+    const sentinel = join(core.root, `${placement}-exit0.json`);
+    const lease = await backend.launch(
+      childRequest(core, sentinel, { exitCode: 0 }),
+    );
+    await until(() => exists(sentinel), "the exit-0 child to start");
+    await lease.release();
+
+    await until(
+      async () => (await backend.reattach(lease.handle)).status === "gone",
+      "the exit-0 terminal to be removed",
+    );
   });
 
   test(`production herdr-core (${placement}): close() ends a running child, requested`, {

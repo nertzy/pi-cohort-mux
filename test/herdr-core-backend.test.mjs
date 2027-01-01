@@ -464,14 +464,146 @@ test("events: a herdr-core stream that ends on its own reports backend_disconnec
   assert.match(event.reason, /ended unexpectedly/);
 });
 
-test("release: stops observing without ending the terminal", async (t) => {
-  const { core, backend } = await setup(t);
+test("release: stops observing once the post-release wait expires, without ending a live terminal", async (t) => {
+  const { core, backend } = await setup(t, { releaseWaitMs: 40 });
   const lease = await backend.launch(request());
+  const started = performance.now();
   await lease.release();
+  assert.ok(performance.now() - started < 40, "release should not block");
   await settle();
+  assert.equal(core.subscriberCount, 1);
+  await new Promise((resolve) => setTimeout(resolve, 60));
   assert.equal(core.subscriberCount, 0);
   assert.equal(core.terminals.get("t2").state, "live");
   assert.equal(methods(core).includes("terminal.kill"), false);
+});
+
+test("events: a clean exit-0 removes the owned terminal and reports requested surface_closed", async (t) => {
+  const { core, backend } = await setup(t);
+  const lease = await backend.launch(request());
+  t.after(() => lease.release());
+  core.exit("t2", { exitCode: 0 });
+  const exited = await nextEvent(lease);
+  assert.deepEqual(
+    [exited.type, exited.status, exited.signal],
+    ["exited", 0, null],
+  );
+  const closed = await nextEvent(lease);
+  assert.deepEqual([closed.type, closed.requested], ["surface_closed", true]);
+  assert.equal(core.terminals.has("t2"), false);
+  assert.deepEqual(await backend.reattach(lease.handle), { status: "gone" });
+});
+
+test("release: closes a released terminal once its child exits 0", async (t) => {
+  const { core, backend } = await setup(t, { releaseWaitMs: 500 });
+  const lease = await backend.launch(request());
+  await lease.release();
+  assert.equal(core.terminals.get("t2").state, "live");
+  assert.equal(core.subscriberCount, 1);
+
+  core.exit("t2", { exitCode: 0 });
+  await settle();
+
+  assert.equal(core.terminals.has("t2"), false);
+  assert.equal(core.subscriberCount, 0);
+  assert.deepEqual(await backend.reattach(lease.handle), { status: "gone" });
+});
+
+test("release: keeps a released terminal open when its child exits non-zero or by signal", async (t) => {
+  for (const exit of [{ exitCode: 7 }, { signal: 15 }]) {
+    const { core, backend } = await setup(t, { releaseWaitMs: 500 });
+    const lease = await backend.launch(request());
+    await lease.release();
+    assert.equal(core.subscriberCount, 1);
+
+    core.exit("t2", exit);
+    await settle();
+
+    assert.equal(core.terminals.get("t2")?.state, "finished");
+    assert.equal(core.subscriberCount, 0);
+    assert.equal(methods(core).includes("terminal.rm"), false);
+  }
+});
+
+test("release: cancels a pending post-release wait on explicit close or reattach", async (t) => {
+  const closed = await setup(t, { releaseWaitMs: 10_000 });
+  const closedLease = await closed.backend.launch(request());
+  await closedLease.release();
+  assert.equal(closed.core.subscriberCount, 1);
+  await closed.backend.close(closedLease.handle, "explicit_cleanup");
+  await settle();
+  assert.equal(closed.core.subscriberCount, 0);
+  assert.equal(sent(closed.core, "terminal.rm").length, 1);
+
+  const reattached = await setup(t, { releaseWaitMs: 10_000 });
+  const first = await reattached.backend.launch(request());
+  await first.release();
+  assert.equal(reattached.core.subscriberCount, 1);
+  const second = await reattached.backend.reattach(first.handle);
+  assert.equal(second.status, "present");
+  await settle();
+  assert.equal(reattached.core.subscriberCount, 1);
+  await second.lease.release();
+  reattached.core.exit("t2", { exitCode: 0 });
+  await settle();
+  assert.equal(reattached.core.terminals.has("t2"), false);
+  assert.equal(reattached.core.subscriberCount, 0);
+});
+
+test("release: releasing while explicit close is in flight does not leave a post-release wait behind", async (t) => {
+  let releaseClose;
+  let closeStarted;
+  const closePending = new Promise((resolve) => {
+    closeStarted = resolve;
+  });
+  const closeGate = new Promise((resolve) => {
+    releaseClose = resolve;
+  });
+  const { core, backend } = await setup(t, {
+    releaseWaitMs: 10_000,
+    fake: {
+      hooks: {
+        "terminal.rm": async (_params, { run }) => {
+          closeStarted();
+          await closeGate;
+          return run();
+        },
+      },
+    },
+  });
+  const lease = await backend.launch(request());
+  const activeClose = backend.close(lease.handle, "explicit_cleanup");
+  await closePending;
+  await lease.release();
+  releaseClose();
+  await activeClose;
+  await settle();
+  assert.equal(core.subscriberCount, 0);
+  assert.equal(sent(core, "terminal.rm").length, 1);
+});
+
+test("release: stops immediately on release after a non-zero exit or while another observer remains", async (t) => {
+  const exited = await setup(t, { releaseWaitMs: 10_000 });
+  const exitedLease = await exited.backend.launch(request());
+  exited.core.exit("t2", { exitCode: 7 });
+  assert.equal((await nextEvent(exitedLease)).status, 7);
+  await exitedLease.release();
+  await settle();
+  assert.equal(exited.core.subscriberCount, 0);
+  assert.equal(exited.core.terminals.get("t2")?.state, "finished");
+
+  const shared = await setup(t, { releaseWaitMs: 10_000 });
+  const first = await shared.backend.launch(request());
+  const second = await shared.backend.reattach(first.handle);
+  assert.equal(second.status, "present");
+  await first.release();
+  await settle();
+  assert.equal(shared.core.subscriberCount, 1);
+  await second.lease.release();
+  shared.core.exit("t2", { exitCode: 0 });
+  await settle();
+  assert.equal(shared.core.terminals.has("t2"), false);
+  assert.equal(shared.core.subscriberCount, 0);
 });
 
 // ─── launch failures ─────────────────────────────────────────────────────────
@@ -821,6 +953,25 @@ test("reattach: a live terminal is present, with a snapshot fact first", async (
   assert.equal((await nextEvent(result.lease)).type, "exited");
 });
 
+test("reattach: a terminal that already exited 0 emits snapshot, exited(0), and removes itself", async (t) => {
+  const { core, backend } = await setup(t, { releaseWaitMs: 0 });
+  const lease = await backend.launch(request());
+  await lease.release();
+  core.exit("t2", { exitCode: 0 });
+  const result = await backend.reattach(lease.handle);
+  assert.equal(result.status, "present");
+  t.after(() => result.lease.release());
+  const [first, second, third] = [
+    await nextEvent(result.lease),
+    await nextEvent(result.lease),
+    await nextEvent(result.lease),
+  ];
+  assert.deepEqual([first.type, first.fact], ["unknown", "snapshot"]);
+  assert.deepEqual([second.type, second.status], ["exited", 0]);
+  assert.deepEqual([third.type, third.requested], ["surface_closed", true]);
+  assert.equal(core.terminals.has("t2"), false);
+});
+
 test("reattach: a finished terminal is still present, and says how it ended", async (t) => {
   const { core, backend } = await setup(t);
   const lease = await backend.launch(request());
@@ -875,7 +1026,7 @@ test("close: removes a terminal whose program already ended", async (t) => {
   const { core, backend } = await setup(t);
   const lease = await backend.launch(request());
   await lease.release();
-  core.exit("t2", { exitCode: 0 });
+  core.exit("t2", { exitCode: 4 });
   await backend.close(lease.handle, "delivered");
   assert.equal(core.terminals.has("t2"), false);
 });

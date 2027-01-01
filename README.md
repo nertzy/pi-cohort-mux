@@ -154,9 +154,10 @@ Inside a terminal of the Herdr app, or any other herdr-core terminal:
   Herdr app turns into a tab in that space. It keeps running when the
   caller's terminal ends. The caller's terminal must be in a space.
 
-herdr-core runs the child directly, with no login shell. A terminal whose
-child has exited stays readable until `pi-cohort` closes it, so the adapter
-reports the child's real exit code or signal.
+herdr-core runs the child directly, with no login shell. A child that exits
+with status 0 removes its terminal automatically, including when the child
+finishes shortly after its lease is released; a crashed or signaled process
+leaves its terminal readable for inspection until `pi-cohort` closes it.
 
 If herdr-core does not answer a create, the adapter finds the terminal by the
 label it gave that launch, ends it, and then stops offering herdr-core for 60
