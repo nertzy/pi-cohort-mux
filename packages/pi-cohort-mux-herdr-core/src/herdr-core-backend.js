@@ -20,9 +20,11 @@
  * Either way terminal.run starts the bootstrap as the terminal's argv: no
  * login shell, nothing typed, nothing in shell history.
  *
- * A terminal whose program ended stays, finished and readable, until it is
- * removed. So the lease reports `exited` with the real exit code or signal,
- * and `surface_closed` only once the terminal is removed.
+ * A terminal whose program exits with status 0 is removed automatically,
+ * including when it exits shortly after its lease is released; a non-zero
+ * exit or signal leaves the finished terminal readable until close() removes
+ * it. So the lease reports `exited` with the real exit code or signal, and
+ * `surface_closed` once the terminal is removed.
  *
  * Grounded in the other adapters' lessons:
  *   - Subscribe and get the ack BEFORE creating the terminal.
@@ -69,6 +71,7 @@ const ACK_DEADLINE_MS = 10_000;
 const HANDOFF_DEADLINE_MS = 10_000;
 const ORPHAN_GRACE_MS = 3_000;
 const COOLDOWN_MS = 60_000;
+const RELEASE_WAIT_MS = 10_000;
 const PLACEMENTS = ["hidden", "tab"];
 /** Names one launch, so its terminal can be found and proven ours. */
 const LAUNCH_LABEL = "pi-cohort-mux.launch";
@@ -162,6 +165,9 @@ const exitedFact = (terminal) => ({
   signal: signalName(terminal.signal),
 });
 
+const isCleanExit = (fact) =>
+  fact?.type === "exited" && fact.status === 0 && fact.signal === null;
+
 /**
  * The SPI fact for one herdr-core event, or undefined for the many that say
  * nothing about a child's lifecycle (foreground, status, title, size, ...).
@@ -196,6 +202,8 @@ function translateEvent({ type, data }, requested) {
  *   for a late terminal to appear.
  * @param {number} [options.cooldownMs] How long detect() reports herdr-core
  *   unavailable after a create timed out.
+ * @param {number} [options.releaseWaitMs] How long a released lease keeps
+ *   watching for a clean exit-0 so the terminal can be removed.
  * @param {number} [options.pid] This process (for testing).
  * @param {Function} [options.ancestors] Lists this process's ancestors,
  *   nearest first, as { pid } records (for testing).
@@ -209,6 +217,7 @@ export function createHerdrCoreExecutionBackend({
   handoffDeadlineMs = HANDOFF_DEADLINE_MS,
   orphanGraceMs = ORPHAN_GRACE_MS,
   cooldownMs = COOLDOWN_MS,
+  releaseWaitMs = RELEASE_WAIT_MS,
   pid = process.pid,
   ancestors = () => processAncestors({ pid, timeout: requestDeadlineMs }),
   now = Date.now,
@@ -230,6 +239,9 @@ export function createHerdrCoreExecutionBackend({
   // "requested". Keyed by token, not address: another core may reuse an
   // address for a terminal of another launch.
   const closing = new Set();
+  const closingInFlight = new Set();
+  const observersByToken = new Map();
+  const pendingRelease = new Map();
   let cooldown = null;
 
   function coolingDownReason() {
@@ -269,6 +281,10 @@ export function createHerdrCoreExecutionBackend({
    * for through close(), once the terminal is known to be this launch's.
    */
   async function endOwnedTerminal(address, token, { requested = false } = {}) {
+    if (requested) {
+      closingInFlight.add(token);
+      pendingRelease.get(token)?.();
+    }
     try {
       const terminal = await call("terminal.get", { terminal: address });
       if (terminal.labels?.[LAUNCH_LABEL] !== token) return;
@@ -280,6 +296,11 @@ export function createHerdrCoreExecutionBackend({
       if (isAbsent(error)) return;
       if (requested) closing.delete(token);
       throw error;
+    } finally {
+      if (requested) {
+        closingInFlight.delete(token);
+        pendingRelease.get(token)?.();
+      }
     }
   }
 
@@ -446,57 +467,141 @@ export function createHerdrCoreExecutionBackend({
   }
 
   /** Wire a subscription to a lease for one owned terminal. */
-  function observe({ subscription, handle, request, initial = [] }) {
+  function observe({
+    subscription,
+    handle,
+    request,
+    initial = [],
+    alreadyFinished = false,
+    autoCloseCleanExit = false,
+  }) {
     const eventQueue = createEventQueue(initial);
     const address = handle.data.terminal;
-    const push = (body) =>
-      eventQueue.push({
-        ...body,
-        source: "mux",
-        surface: handle.surface,
-        timestamp: Date.now(),
-      });
-    const removeListener = subscription.onNotification(
-      (notification, error) => {
-        if (error)
-          return push({ type: "backend_disconnected", reason: error.message });
-        // The subscriber fell behind and herdr-core skipped events. Whatever
-        // it sends with the notice, a fresh look at the terminal says what
-        // the skipped events would have.
-        if (notification.method === "missed")
-          return freshFacts(address, handle.data.launch).then((facts) =>
-            facts.forEach(push),
-          );
-        if (
-          notification.method !== "event" ||
-          notification.params?.terminal !== address
-        )
-          return;
-        // A terminal that loses the launch label leaves this subscription's
-        // filter: herdr-core sends this one labels event and then nothing
-        // more, neither finished nor removed. It is no longer this launch's
-        // terminal, which is what a fresh look would report too.
-        if (
-          notification.params.type === "labels" &&
-          notification.params.data?.labels?.[LAUNCH_LABEL] !==
-            handle.data.launch
-        )
-          return push({ type: "surface_closed", requested: false });
-        const fact = translateEvent(
-          notification.params,
-          closing.has(handle.data.launch),
-        );
-        if (fact) push(fact);
-      },
-    );
+    const token = handle.data.launch;
+    pendingRelease.get(token)?.();
+    const observer = {};
+    const observers = observersByToken.get(token) ?? new Set();
+    observersByToken.set(token, observers);
+    observers.add(observer);
+    let released = false;
+    let finished = alreadyFinished;
+    let closingExit = false;
+    let releaseTimer;
+    let cancelRelease;
+    let stopPromise;
+    const clearReleaseTimer = () => {
+      if (releaseTimer !== undefined) {
+        clearTimeout(releaseTimer);
+        releaseTimer = undefined;
+      }
+      if (cancelRelease && pendingRelease.get(token) === cancelRelease) {
+        pendingRelease.delete(token);
+      }
+    };
+    const push = (body) => {
+      if (!released)
+        eventQueue.push({
+          ...body,
+          source: "mux",
+          surface: handle.surface,
+          timestamp: Date.now(),
+        });
+    };
+    let removeListener = () => {};
+    const stopSubscription = () => {
+      clearReleaseTimer();
+      if (!stopPromise) {
+        removeListener();
+        stopPromise = subscription.stop();
+      }
+      return stopPromise;
+    };
+    const closeCleanExit = () => {
+      if (closingExit) return;
+      closingExit = true;
+      finished = true;
+      clearReleaseTimer();
+      void endOwnedTerminal(address, token, { requested: true })
+        .catch(() => {})
+        .finally(() => {
+          if (released) void stopSubscription();
+        });
+    };
+    removeListener = subscription.onNotification((notification, error) => {
+      if (error) {
+        finished = true;
+        push({ type: "backend_disconnected", reason: error.message });
+        if (released) void stopSubscription();
+        return;
+      }
+      // The subscriber fell behind and herdr-core skipped events. Whatever
+      // it sends with the notice, a fresh look at the terminal says what
+      // the skipped events would have.
+      if (notification.method === "missed") {
+        void freshFacts(address, token).then((facts) => {
+          for (const fact of facts) {
+            push(fact);
+            if (fact.type === "exited" || fact.type === "surface_closed")
+              finished = true;
+            if (isCleanExit(fact)) closeCleanExit();
+          }
+          if (released && finished && !closingExit) void stopSubscription();
+        });
+        return;
+      }
+      if (
+        notification.method !== "event" ||
+        notification.params?.terminal !== address
+      )
+        return;
+      // A terminal that loses the launch label leaves this subscription's
+      // filter: herdr-core sends this one labels event and then nothing
+      // more, neither finished nor removed. It is no longer this launch's
+      // terminal, which is what a fresh look would report too.
+      if (
+        notification.params.type === "labels" &&
+        notification.params.data?.labels?.[LAUNCH_LABEL] !== token
+      ) {
+        finished = true;
+        push({ type: "surface_closed", requested: false });
+        if (released) void stopSubscription();
+        return;
+      }
+      const fact = translateEvent(notification.params, closing.has(token));
+      if (!fact) return;
+      push(fact);
+      if (fact.type === "exited" || fact.type === "surface_closed")
+        finished = true;
+      if (isCleanExit(fact)) closeCleanExit();
+      else if (released && finished && !closingExit) void stopSubscription();
+    });
+    if (autoCloseCleanExit) closeCleanExit();
     return createLease({
       handle,
       request,
       eventQueue,
       reconcile: (lost) => reconcileTerminal({ lost, handle, subscription }),
       releaseTransport: async () => {
-        removeListener();
-        await subscription.stop();
+        released = true;
+        observers.delete(observer);
+        if (!observers.size) observersByToken.delete(token);
+        if (
+          finished ||
+          closingExit ||
+          closingInFlight.has(token) ||
+          observersByToken.has(token) ||
+          !(releaseWaitMs > 0)
+        ) {
+          await stopSubscription();
+          return;
+        }
+        cancelRelease = () => {
+          void stopSubscription();
+        };
+        pendingRelease.get(token)?.();
+        pendingRelease.set(token, cancelRelease);
+        releaseTimer = setTimeout(cancelRelease, releaseWaitMs);
+        releaseTimer.unref?.();
       },
     });
   }
@@ -687,6 +792,7 @@ export function createHerdrCoreExecutionBackend({
           status: "unknown",
           reason: "handle has no herdr-core terminal; cannot query herdr-core",
         };
+      pendingRelease.get(token)?.();
       let subscription;
       try {
         subscription = await subscribe(token);
@@ -720,9 +826,21 @@ export function createHerdrCoreExecutionBackend({
           snapshot: true,
         }),
       ];
-      if (terminal.state === "finished")
-        initial.push(fact({ ...exitedFact(terminal), snapshot: true }));
-      const lease = observe({ subscription, handle, request: {}, initial });
+      const alreadyFinished = terminal.state === "finished";
+      let autoCloseCleanExit = false;
+      if (alreadyFinished) {
+        const exit = exitedFact(terminal);
+        initial.push(fact({ ...exit, snapshot: true }));
+        autoCloseCleanExit = isCleanExit(exit);
+      }
+      const lease = observe({
+        subscription,
+        handle,
+        request: {},
+        initial,
+        alreadyFinished,
+        autoCloseCleanExit,
+      });
       return { status: "present", lease };
     },
 
